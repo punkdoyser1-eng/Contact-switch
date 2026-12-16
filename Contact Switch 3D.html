@@ -1,0 +1,193 @@
+<!DOCTYPE html>
+<html lang="th">
+<head>
+<meta charset="utf-8">
+<title>Contact Switch 3D</title>
+<meta name="claude:search" content="โมเดลสามมิติปุ่มกดไฟ RGB แบบ Contact Switch ทำเองจากแผ่นทองแดง โฟม EVA และวงแหวน LED WS2812B แยกชิ้นส่วนได้ ผ่าครึ่งได้ แสดงขนาดเป็นมิลลิเมตรและองศา จำลองการกดแล้ววงจรปิดสำหรับ Arduino">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<style>
+:root{--bg:#eef0f8;--fg:#15172b;--panel:#ffffff;--line:#c9cde6;--acc:#2f6bff;--mute:#5a5f82;--ok:#0a8f4d;--warn:#c2410c;
+box-sizing:border-box;padding-top:env(safe-area-inset-top,0px);padding-bottom:env(safe-area-inset-bottom,0px)}
+@media (prefers-color-scheme:dark){:root:not([data-theme="light"]){--bg:#080a18;--fg:#eceeff;--panel:#12152b;--line:#2a2f57;--mute:#9aa0cc;--ok:#3ddc84;--warn:#ff9a5a}}
+:root[data-theme="dark"]{--bg:#080a18;--fg:#eceeff;--panel:#12152b;--line:#2a2f57;--mute:#9aa0cc;--ok:#3ddc84;--warn:#ff9a5a}
+*{box-sizing:border-box}
+html,body{height:100%;margin:0}
+body{background:var(--bg);color:var(--fg);font-family:"Noto Sans Thai","Sarabun",system-ui,sans-serif;display:flex;flex-direction:column;overflow:hidden}
+h1{font-size:17px;margin:0;padding:10px 14px 4px}
+#stage{flex:1;min-height:180px;position:relative;touch-action:none}
+#stage canvas{display:block;width:100%;height:100%}
+#hud{position:absolute;left:10px;top:6px;font-size:12.5px;line-height:1.5;background:var(--panel);border:1px solid var(--line);border-radius:10px;padding:6px 10px;pointer-events:none}
+#circ{font-weight:700}
+.panel{background:var(--panel);border-top:1px solid var(--line);padding:10px 14px 14px;display:flex;flex-direction:column;gap:8px;font-size:14px;max-height:50vh;overflow:auto}
+.chips{display:flex;flex-wrap:wrap;gap:6px}
+button{font:inherit;color:var(--fg);background:transparent;border:1.5px solid var(--line);border-radius:10px;padding:6px 10px;cursor:pointer}
+button.on{background:var(--acc);border-color:var(--acc);color:#fff}
+button:focus-visible,input:focus-visible{outline:3px solid var(--acc);outline-offset:2px}
+#card{border:1px solid var(--line);border-radius:10px;padding:8px 12px}
+#card b{display:block;margin-bottom:2px}
+#card ul{margin:0;padding-left:18px;color:var(--mute);font-size:13px}
+.row{display:flex;gap:10px;align-items:center;flex-wrap:wrap}
+.row label{min-width:78px}
+input[type=range]{flex:1;min-width:130px}
+.hint{color:var(--mute);font-size:12.5px;margin:0}
+</style>
+</head>
+<body>
+<h1>Contact Switch ทำเอง 3D (หน่วย มม.)</h1>
+<div id="stage"><div id="hud"></div></div>
+<section class="panel">
+  <div class="chips" id="chips"></div>
+  <div id="card"></div>
+  <div class="row"><label for="ex">แยกชิ้นส่วน</label><input id="ex" type="range" min="0" max="100" value="0"></div>
+  <div class="row"><label for="pr">ระยะกด</label><input id="pr" type="range" min="0" max="30" value="0"><button id="hold">กดค้าง</button></div>
+  <div class="row">
+    <button id="tDim" class="on">แสดงขนาด</button>
+    <button id="tCut">ผ่าครึ่ง</button>
+    <button id="cB" class="on">ไฟฟ้า</button>
+    <button id="cR">ไฟแดง</button>
+  </div>
+  <p class="hint">ลากเพื่อหมุน บีบนิ้วหรือถูล้อเพื่อซูม แตะชิ้นส่วนเพื่อดูรายละเอียด ตัวเลขสีเหลืองคือขนาดจริงของแต่ละชิ้น</p>
+</section>
+
+<script src="https://cdnjs.cloudflare.com/ajax/libs/three.js/r128/three.min.js"></script>
+<script>
+(function(){
+const stage=document.getElementById('stage');
+const renderer=new THREE.WebGLRenderer({antialias:true,alpha:true});
+renderer.setPixelRatio(Math.min(devicePixelRatio,2));renderer.localClippingEnabled=true;
+stage.appendChild(renderer.domElement);
+const scene=new THREE.Scene(),camera=new THREE.PerspectiveCamera(38,1,1,900);
+scene.add(new THREE.AmbientLight(0xffffff,.65));
+const dl=new THREE.DirectionalLight(0xffffff,.9);dl.position.set(60,120,90);scene.add(dl);
+const plane=new THREE.Plane(new THREE.Vector3(0,0,-1),0);
+
+/* ---------- helpers ---------- */
+const MATS=[[],[],[],[],[],[],[]];
+const mt=(i,c,o)=>{o=o||{};const m=new THREE.MeshStandardMaterial(Object.assign({color:c,roughness:.45,metalness:.2,side:THREE.DoubleSide},o));
+  m.userData.o=o.opacity||1;MATS[i].push(m);return m};
+const layers=[],dimsAll=[],dimsAsm=[];
+const mesh=(g,geo,mat,i,x,y,z)=>{const m=new THREE.Mesh(geo,mat);m.position.set(x||0,y||0,z||0);m.userData.i=i;g.add(m);return m};
+const cyl=(g,i,mat,r,h,y0,r2)=>mesh(g,new THREE.CylinderGeometry(r2===undefined?r:r2,r,h,56),mat,i,0,y0+h/2,0);
+function ring(g,i,mat,ro,ri,h,y0,x,z){const s=new THREE.Shape();s.absarc(0,0,ro,0,Math.PI*2);const p=new THREE.Path();p.absarc(0,0,ri,0,Math.PI*2,true);s.holes.push(p);
+  const geo=new THREE.ExtrudeGeometry(s,{depth:h,bevelEnabled:false,curveSegments:56});geo.rotateX(-Math.PI/2);return mesh(g,geo,mat,i,x,y0,z)}
+const box=(g,i,mat,w,h,d,x,y,z)=>mesh(g,new THREE.BoxGeometry(w,h,d),mat,i,x,y,z);
+
+function spr(t){const c=document.createElement('canvas');c.width=256;c.height=64;const x=c.getContext('2d');
+  x.fillStyle='rgba(8,10,26,.85)';x.fillRect(0,0,256,64);x.strokeStyle='#ffb52e';x.lineWidth=3;x.strokeRect(1.5,1.5,253,61);
+  x.font='bold 30px sans-serif';x.fillStyle='#ffb52e';x.textAlign='center';x.textBaseline='middle';x.fillText(t,128,34);
+  const s=new THREE.Sprite(new THREE.SpriteMaterial({map:new THREE.CanvasTexture(c),depthTest:false,transparent:true}));s.scale.set(26,6.5,1);s.renderOrder=11;return s}
+const lm=new THREE.LineBasicMaterial({color:0xffb52e,depthTest:false});
+function dim(g,a,b,t,asm,lift){
+  const A=new THREE.Vector3(...a),B=new THREE.Vector3(...b),d=B.clone().sub(A).normalize();
+  const pr=Math.abs(d.y)>.9?new THREE.Vector3(1,0,0):new THREE.Vector3(0,1,0);const k=pr.clone().multiplyScalar(1.6);
+  const pts=[A,B,A.clone().add(k),A.clone().sub(k),B.clone().add(k),B.clone().sub(k)];
+  const grp=new THREE.Group();
+  [[0,1],[2,3],[4,5]].forEach(p=>{grp.add(new THREE.Line(new THREE.BufferGeometry().setFromPoints([pts[p[0]],pts[p[1]]]),lm))});
+  grp.children.forEach(l=>l.renderOrder=10);
+  const s=spr(t);s.position.copy(A.clone().add(B).multiplyScalar(.5).add(pr.clone().multiplyScalar(lift===undefined?5:lift)));grp.add(s);
+  g.add(grp);dimsAll.push(grp);if(asm)dimsAsm.push(grp)}
+
+/* ---------- layers (index 0 = base ... 6 = cap), geometry in assembled mm ---------- */
+for(let i=0;i<7;i++){const g=new THREE.Group();g.userData.i=i;layers.push(g);scene.add(g)}
+let g=layers[0];
+{const m=mt(0,0x15161f);cyl(g,0,m,27.5,4,0);ring(g,0,m,27.5,23,6,4);
+ [-1,1].forEach(s=>{ring(g,0,m,6,1.75,3,0,s*31,0);box(g,0,m,7,3,10,s*28,1.5,0)});
+ dim(g,[-31,-1,14],[31,-1,14],'รู 62 มม. ห่าง 180°',0,-5);
+ dim(g,[-27.5,-1,-30],[27.5,-1,-30],'Ø55 มม.',0,-5);
+ dim(g,[40,0,0],[40,10,0],'สูง 10',0,5);
+ dim(g,[48,0,0],[48,25,0],'รวม 25 มม.',1,6)}
+g=layers[1];
+{const m=mt(1,0xc7733a,{metalness:.9,roughness:.3});cyl(g,1,m,12.5,.1,4);box(g,1,m,18,.1,4,-21.5,4.05,0);
+ dim(g,[-12.5,4.1,10],[12.5,4.1,10],'Cu Ø25 หนา 0.1',0,5);dim(g,[-30.5,4.1,-8],[-12.5,4.1,-8],'แถบ 4×18 ที่ 180°',0,4)}
+g=layers[2];
+{const m=mt(2,0xf6f6f6,{roughness:.95,metalness:0});ring(g,2,m,20,14,3,4.1);
+ dim(g,[-20,7.1,-22],[20,7.1,-22],'EVA นอก Ø40',0,-5);dim(g,[-14,4.1,22],[14,4.1,22],'รูใน Ø28',0,5);
+ dim(g,[24,4.1,0],[24,7.1,0],'หนา 3 = ระยะกด',1,6)}
+g=layers[3];
+{const m=mt(3,0xc7733a,{metalness:.9,roughness:.3}),f=mt(3,0xddeeff,{transparent:true,opacity:.35});
+ cyl(g,3,m,12.5,.1,7.1);box(g,3,m,18,.1,4,21.5,7.15,0);cyl(g,3,f,20,.3,7.2);
+ dim(g,[12.5,7.15,0],[30.5,7.15,0],'แถบ 4×18 ที่ 0°',0,5);dim(g,[-20,7.5,14],[20,7.5,14],'แผ่นใส Ø40 หนา 0.3',0,5)}
+g=layers[4];
+{const m=mt(4,0xf0f0f0,{roughness:.6});cyl(g,4,m,15,2,7.5);cyl(g,4,m,6,7.5,9.5);
+ dim(g,[-6,17.2,0],[6,17.2,0],'เพลา Ø12',0,4);dim(g,[-15,9.7,18],[15,9.7,18],'หน้าแปลน Ø30 หนา 2',0,5);dim(g,[9,9.5,0],[9,17,0],'ยาว 7.5',0,5)}
+g=layers[5];
+const ledM=mt(5,0x2f6bff,{emissive:0x2f6bff,emissiveIntensity:1.3});
+{const m=mt(5,0x222233);ring(g,5,m,24,19,3,10);
+ for(let k=0;k<12;k++){const a=k*Math.PI/6;const b=box(g,5,ledM,5,1.4,5,21.5*Math.cos(a),13.2,21.5*Math.sin(a));b.rotation.y=-a}
+ const R=27,y=13.4,P=[];[0,Math.PI/6].forEach(a=>P.push([new THREE.Vector3(0,y,0),new THREE.Vector3(R*Math.cos(a),y,R*Math.sin(a))]));
+ const ar=[];for(let k=0;k<=12;k++){const a=k*Math.PI/6/12;ar.push(new THREE.Vector3(15*Math.cos(a),y,15*Math.sin(a)))}
+ const ga=new THREE.Group();P.forEach(p=>ga.add(new THREE.Line(new THREE.BufferGeometry().setFromPoints(p),lm)));ga.add(new THREE.Line(new THREE.BufferGeometry().setFromPoints(ar),lm));
+ ga.children.forEach(l=>l.renderOrder=10);const s=spr('12 ดวง ดวงละ 30°');s.position.set(30,y,12);ga.add(s);g.add(ga);dimsAll.push(ga);
+ dim(g,[-24,13.4,-30],[24,13.4,-30],'LED นอก Ø48 ใน Ø38',0,-5)}
+g=layers[6];
+const capM=mt(6,0x2f6bff,{emissive:0x2f6bff,emissiveIntensity:.3,transparent:true,opacity:.6,roughness:.1});
+{cyl(g,6,capM,27.5,8,13);cyl(g,6,capM,27.5,4,21,12.6);
+ dim(g,[-27.5,26.5,0],[27.5,26.5,0],'ฝา Ø55 มม.',0,5);dim(g,[-33,13,0],[-33,25,0],'สูง 12',0,-6);
+ const s=spr('ลาด 15°');s.position.set(20,28,0);g.add(s);dimsAll.push(s)}
+
+/* ---------- info ---------- */
+const NAMES=['ฝาครอบอะคริลิกใส','วงแหวน LED WS2812B','แกนกดพลาสติก','ทองแดงด้านบน','โฟม EVA','ทองแดงด้านล่าง','ฐานปุ่ม'];
+const IDX=[6,5,4,3,2,1,0];
+const INFO=[
+['ทรงกระบอก Ø55 × สูง 12 มม.','ยอดลาด 15° จากแนวระนาบ','กดแล้วส่งแรงลงที่แกนกด'],
+['วงแหวนนอก Ø48 ใน Ø38 สูง 3 มม.','LED 12 ดวง ห่างกันดวงละ 30°','5V และ GND ต่อกับไฟเลี้ยง, DATA ไปขา D10 ผ่านตัวต้านทาน 330Ω'],
+['เพลา Ø12 ยาว 7.5 มม. หน้าแปลน Ø30 หนา 2 มม.','ส่งแรงกดลงไปที่แผ่นทองแดงด้านบน'],
+['ทองแดง Ø25 หนา 0.1 มม. บนแผ่นใส Ø40 หนา 0.3 มม.','แถบต่อสายกว้าง 4 ยาว 18 มม. ชี้ไปที่ 0° ต่อกับขา Arduino'],
+['โฟม EVA วงนอก Ø40 วงใน Ø28 หนา 3 มม.','หนา 3 มม. คือระยะที่ต้องกด ก่อนทองแดงสองแผ่นจะแตะกัน','โฟมดันปุ่มให้เด้งกลับเมื่อปล่อย'],
+['ทองแดง Ø25 หนา 0.1 มม. ติดบนพื้นฐานปุ่ม','แถบต่อสายกว้าง 4 ยาว 18 มม. ชี้ไปที่ 180° ต่อกับ GND'],
+['ทรงกระบอก Ø55 สูง 10 มม. ผนังหนา 4.5 มม.','หูยึด 2 ข้าง ห่างกัน 180° รูยึด Ø3.5 ระยะห่างรู 62 มม.','ความสูงรวมทั้งปุ่ม 25 มม.']];
+let sel=-1;
+const card=document.getElementById('card'),chips=document.getElementById('chips');
+function showCard(){if(sel<0){card.innerHTML='<b>ภาพรวม</b><ul><li>ปุ่ม Ø55 × สูง 25 มม. ระยะกด 3 มม.</li><li>เลือกชิ้นส่วนด้านบนเพื่อดูขนาดและองศา</li></ul>'}
+  else{const k=IDX.indexOf(sel);card.innerHTML='<b>'+(k+1)+' '+NAMES[k]+'</b><ul>'+INFO[k].map(t=>'<li>'+t+'</li>').join('')+'</ul>'}
+  MATS.forEach((a,i)=>a.forEach(m=>{const f=sel<0||sel===i;m.transparent=m.userData.o<1||!f;m.opacity=f?m.userData.o:.12}));
+  [...chips.children].forEach((c,k)=>c.classList.toggle('on',IDX[k]===sel))}
+IDX.forEach((ix,k)=>{const b=document.createElement('button');b.textContent=(k+1)+' '+NAMES[k];b.onclick=()=>{sel=sel===ix?-1:ix;showCard()};chips.appendChild(b)});
+showCard();
+
+/* ---------- controls ---------- */
+let ex=0,exT=0,p=0,pT=0;
+const exI=document.getElementById('ex'),prI=document.getElementById('pr');
+exI.oninput=()=>exT=exI.value/100;prI.oninput=()=>pT=prI.value/10;
+const hold=document.getElementById('hold');
+hold.onpointerdown=()=>{pT=3;prI.value=30};['pointerup','pointerleave','pointercancel'].forEach(e=>hold.addEventListener(e,()=>{pT=0;prI.value=0}));
+const tDim=document.getElementById('tDim'),tCut=document.getElementById('tCut');let showDim=true,cut=false;
+tDim.onclick=()=>{showDim=!showDim;tDim.classList.toggle('on',showDim)};
+tCut.onclick=()=>{cut=!cut;tCut.classList.toggle('on',cut);MATS.forEach(a=>a.forEach(m=>{m.clippingPlanes=cut?[plane]:[];m.needsUpdate=true}))};
+const cB=document.getElementById('cB'),cR=document.getElementById('cR');
+function led(c,a,b){[ledM,capM].forEach(m=>{m.color.setHex(c);m.emissive.setHex(c)});a.classList.add('on');b.classList.remove('on')}
+cB.onclick=()=>led(0x2f6bff,cB,cR);cR.onclick=()=>led(0xff3347,cR,cB);
+
+const cam={th:.55,ph:1.2,d:135,y:12};
+const ptrs=new Map();let moved=0,pinch=0;const el=renderer.domElement;
+el.addEventListener('pointerdown',e=>{el.setPointerCapture(e.pointerId);ptrs.set(e.pointerId,{x:e.clientX,y:e.clientY});moved=0;
+  if(ptrs.size===2){const q=[...ptrs.values()];pinch=Math.hypot(q[0].x-q[1].x,q[0].y-q[1].y)}});
+el.addEventListener('pointermove',e=>{const q=ptrs.get(e.pointerId);if(!q)return;const dx=e.clientX-q.x,dy=e.clientY-q.y;q.x=e.clientX;q.y=e.clientY;moved+=Math.abs(dx)+Math.abs(dy);
+  if(ptrs.size===1){cam.th-=dx*.008;cam.ph=Math.min(1.55,Math.max(.1,cam.ph-dy*.006))}
+  else if(ptrs.size===2){const r=[...ptrs.values()],d=Math.hypot(r[0].x-r[1].x,r[0].y-r[1].y);if(pinch)cam.d=Math.min(320,Math.max(40,cam.d*pinch/d));pinch=d}});
+el.addEventListener('pointerup',e=>{const one=ptrs.size===1;ptrs.delete(e.pointerId);if(one&&moved<6)tap(e)});
+el.addEventListener('pointercancel',e=>ptrs.delete(e.pointerId));
+el.addEventListener('wheel',e=>{e.preventDefault();cam.d=Math.min(320,Math.max(40,cam.d*(1+e.deltaY*.001)))},{passive:false});
+const ray=new THREE.Raycaster(),v=new THREE.Vector2();
+function tap(e){const r=el.getBoundingClientRect();v.set((e.clientX-r.left)/r.width*2-1,-((e.clientY-r.top)/r.height)*2+1);ray.setFromCamera(v,camera);
+  const h=ray.intersectObjects(layers,true).find(x=>x.object.isMesh);if(h){sel=sel===h.object.userData.i?-1:h.object.userData.i}else sel=-1;showCard()}
+function resize(){const w=stage.clientWidth,h=stage.clientHeight;if(!w||!h)return;renderer.setSize(w,h,false);camera.aspect=w/h;camera.updateProjectionMatrix()}
+addEventListener('resize',resize);
+
+/* ---------- loop ---------- */
+const hud=document.getElementById('hud');let last='';
+function loop(){
+  ex+=(exT-ex)*.12;p+=(pT-p)*.25;
+  layers.forEach((l,i)=>{l.position.y=i*14*ex-([3,4,6].includes(i)?p:0)});
+  const asm=ex<.03;dimsAll.forEach(d=>d.visible=showDim);dimsAsm.forEach(d=>d.visible=showDim&&asm);
+  cam.y=12+ex*40;const s=Math.sin(cam.ph);
+  camera.position.set(cam.d*s*Math.sin(cam.th),cam.y+cam.d*Math.cos(cam.ph),cam.d*s*Math.cos(cam.th));camera.lookAt(0,cam.y,0);
+  const closed=p>=2.95,az=((cam.th*180/Math.PI)%360+360)%360,el2=90-cam.ph*180/Math.PI;
+  const t='มุมกล้อง รอบแกน '+az.toFixed(0)+'° เงย '+el2.toFixed(0)+'°<br>กดลง '+p.toFixed(1)+' / 3.0 มม.<br><span id="circ" style="color:var(--'+(closed?'ok':'warn')+')">'+(closed?'วงจรปิด Arduino อ่าน LOW':'วงจรเปิด Arduino อ่าน HIGH')+'</span>';
+  if(t!==last){hud.innerHTML=t;last=t}
+  renderer.render(scene,camera);requestAnimationFrame(loop)}
+resize();requestAnimationFrame(loop);
+})();
+</script>
+</body>
+</html>
